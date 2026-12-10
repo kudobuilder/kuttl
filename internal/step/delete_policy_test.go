@@ -1,6 +1,7 @@
 package step
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,6 +11,7 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/kudobuilder/kuttl/internal/kubernetes"
 	k8sfake "github.com/kudobuilder/kuttl/internal/kubernetes/fake"
@@ -78,4 +80,31 @@ func TestCreateDeletePolicy(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCreateCleanupRetriesTransientErrors verifies that the cleanup registered by Step.Create
+// retries transient API errors instead of reporting them as test failures.
+func TestCreateCleanupRetriesTransientErrors(t *testing.T) {
+	callCount := 0
+	cl := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithInterceptorFuncs(interceptor.Funcs{
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			callCount++
+			if callCount <= 2 {
+				return k8serrors.NewServiceUnavailable("etcd leader changed")
+			}
+			return c.Delete(ctx, obj, opts...)
+		},
+	}).Build()
+
+	t.Run("inner", func(t *testing.T) {
+		s := newStepWithClient(t, cl, harness.DeleteAll)
+		s.Timeout = 5
+
+		errs := s.Create(t, testNamespace)
+		require.Empty(t, errs)
+	})
+
+	assert.Equal(t, 3, callCount)
+	pod := kubernetes.NewPod("test-pod", testNamespace)
+	assert.True(t, k8serrors.IsNotFound(cl.Get(t.Context(), kubernetes.ObjectKey(pod), pod)))
 }

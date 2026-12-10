@@ -1,6 +1,7 @@
 package step
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/kudobuilder/kuttl/internal/kubernetes"
 	k8sfake "github.com/kudobuilder/kuttl/internal/kubernetes/fake"
@@ -423,4 +425,65 @@ func TestPopulateObjectsByFileName(t *testing.T) {
 			}
 		})
 	}
+}
+
+// transientDeleteClient returns a fake client whose Delete fails with a transient error the given number of times
+// before it goes through.
+func transientDeleteClient(failures int, objs ...client.Object) (client.Client, *int) {
+	callCount := 0
+	cl := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(objs...).WithInterceptorFuncs(interceptor.Funcs{
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			callCount++
+			if callCount <= failures {
+				return k8serrors.NewServiceUnavailable("etcd leader changed")
+			}
+			return c.Delete(ctx, obj, opts...)
+		},
+	}).Build()
+	return cl, &callCount
+}
+
+// Verify that DeleteExisting retries transient API errors instead of failing the step.
+func TestStepDeleteExistingRetriesTransientErrors(t *testing.T) {
+	podToDelete := kubernetes.NewPod("delete-me", testNamespace)
+	cl, callCount := transientDeleteClient(2, podToDelete.DeepCopy())
+
+	step := Step{
+		Logger:  testutils.NewTestLogger(t, ""),
+		Timeout: 5,
+		Step: &harness.TestStep{
+			Delete: []harness.ObjectReference{
+				{
+					ObjectReference: corev1.ObjectReference{
+						Kind:       "Pod",
+						APIVersion: "v1",
+						Name:       "delete-me",
+					},
+				},
+			},
+		},
+		Client:          func(bool) (client.Client, error) { return cl, nil },
+		DiscoveryClient: func() (discovery.DiscoveryInterface, error) { return k8sfake.DiscoveryClient(), nil },
+	}
+
+	require.NoError(t, step.DeleteExisting(testNamespace))
+	assert.Equal(t, 3, *callCount)
+	assert.True(t, k8serrors.IsNotFound(cl.Get(t.Context(), kubernetes.ObjectKey(podToDelete), podToDelete)))
+}
+
+// Verify that Clean retries transient API errors instead of giving up.
+func TestStepCleanRetriesTransientErrors(t *testing.T) {
+	pod := kubernetes.NewPod("hello", testNamespace)
+	cl, callCount := transientDeleteClient(2, pod.DeepCopy())
+
+	step := Step{
+		Timeout:         5,
+		Apply:           []client.Object{kubernetes.NewPod("hello", "")},
+		Client:          func(bool) (client.Client, error) { return cl, nil },
+		DiscoveryClient: func() (discovery.DiscoveryInterface, error) { return k8sfake.DiscoveryClient(), nil },
+	}
+
+	require.NoError(t, step.Clean(testNamespace))
+	assert.Equal(t, 3, *callCount)
+	assert.True(t, k8serrors.IsNotFound(cl.Get(t.Context(), kubernetes.ObjectKey(pod), pod)))
 }
