@@ -86,7 +86,7 @@ func (s *Step) Clean(namespace string) error {
 			return err
 		}
 
-		if err := cl.Delete(context.TODO(), obj); err != nil && !k8serrors.IsNotFound(err) {
+		if err := kubernetes.DeleteWithRetry(cl, obj, time.Duration(s.Timeout)*time.Second); err != nil && !k8serrors.IsNotFound(err) {
 			return err
 		}
 	}
@@ -161,7 +161,7 @@ func (s *Step) DeleteExisting(namespace string) error {
 		del.SetName(obj.GetName())
 		del.SetNamespace(obj.GetNamespace())
 
-		err := cl.Delete(context.TODO(), del)
+		err := kubernetes.DeleteWithRetry(cl, del, time.Duration(s.GetTimeout())*time.Second)
 		if err != nil && !k8serrors.IsNotFound(err) {
 			return fmt.Errorf("deleting %v %s failed: %w", obj.GetObjectKind().GroupVersionKind(), obj.GetName(), err)
 		}
@@ -214,7 +214,7 @@ func (s *Step) Create(t *testing.T, namespace string) []error { //nolint:thelper
 					if s.DeletePolicy == harness.DeleteSuccess && !s.succeeded {
 						return
 					}
-					if err := cl.Delete(context.TODO(), obj); err != nil && !k8serrors.IsNotFound(err) {
+					if err := kubernetes.DeleteWithRetry(cl, obj, time.Duration(s.Timeout)*time.Second); err != nil && !k8serrors.IsNotFound(err) {
 						t.Error(err)
 					}
 				})
