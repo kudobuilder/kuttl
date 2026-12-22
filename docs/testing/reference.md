@@ -101,7 +101,7 @@ labels     | map    | If specified, a label selector to use when looking up obje
 
 ## TestAssert
 
-The `TestAssert` object can be used to specify settings for a test step's assert and must be specified in the test step's assert YAML.
+The `TestAssert` object can be used to specify settings for a test step's assert and must be specified in the test step's assert YAML. A test step can have only one `TestAssert` object.
 
 ```yaml
 apiVersion: kuttl.dev/v1beta1

@@ -1,6 +1,8 @@
 package step
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -421,6 +423,35 @@ func TestPopulateObjectsByFileName(t *testing.T) {
 			if tt.isApply && len(step.Apply) != 0 {
 				assert.Equal(t, tt.name, step.Name)
 			}
+		})
+	}
+}
+
+func TestLoadYAMLMultipleTestAsserts(t *testing.T) {
+	const first = "apiVersion: kuttl.dev/v1beta1\nkind: TestAssert\ncommands:\n- command: first\n"
+	const second = "apiVersion: kuttl.dev/v1beta1\nkind: TestAssert\ntimeout: 60\n"
+
+	for _, tt := range []struct {
+		name  string
+		files map[string]string
+	}{
+		{"in one file", map[string]string{"00-assert.yaml": first + "---\n" + second}},
+		{"in two files", map[string]string{"00-assert.yaml": first, "00-assert-more.yaml": second}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			step := Step{Name: "asserting", Dir: dir}
+
+			var err error
+			for name, content := range tt.files {
+				path := filepath.Join(dir, name)
+				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+				if _, loadErr := step.LoadYAML(kfile.Parse(path)); loadErr != nil {
+					err = loadErr
+				}
+			}
+
+			assert.EqualError(t, err, `more than 1 TestAssert not allowed in step "asserting"`)
 		})
 	}
 }
