@@ -565,6 +565,9 @@ func (s *Step) LoadYAML(f kfile.Info) ([]*harness.TestCase, error) {
 		switch kind {
 		case kindTestAssert:
 			if testAssert, ok := obj.DeepCopyObject().(*harness.TestAssert); ok {
+				if s.Assert != nil {
+					return nil, fmt.Errorf("more than 1 TestAssert not allowed in step %q", s.Name)
+				}
 				s.Assert = testAssert
 			} else {
 				return nil, fmt.Errorf("failed to load TestAssert object from %s: it contains an object of type %T", f.FullName, obj)
