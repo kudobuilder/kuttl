@@ -157,8 +157,10 @@ func NewFailure(msg string, errs []error) *Failure {
 // AddTestcase adds a testcase to a suite, providing stats and calculations to both.
 func (ts *Testsuite) AddTestcase(testcase *Testcase) {
 	// this is needed to calc elapse time of testsuite in a async work
-	testcase.end = time.Now()
-	elapsed := time.Since(testcase.Timestamp)
+	if testcase.end.IsZero() {
+		testcase.end = time.Now()
+	}
+	elapsed := testcase.end.Sub(testcase.Timestamp)
 	ts.lock.Lock()
 	defer ts.lock.Unlock()
 	testcase.Time = fmt.Sprintf("%.3f", elapsed.Seconds())
@@ -240,6 +242,8 @@ type stepReport struct {
 	failureMsg string
 	errors     []error
 	assertions int
+	start      time.Time
+	end        time.Time
 }
 
 func (s *stepReport) Failure(message string, errors ...error) {
@@ -266,12 +270,22 @@ type testReporter struct {
 }
 
 func (r *testReporter) Step(stepName string) StepReporter {
-	step := &stepReport{name: stepName}
+	now := time.Now()
+	r.endLastStep(now)
+	step := &stepReport{name: stepName, start: now}
 	r.stepReports = append(r.stepReports, step)
 	return step
 }
 
+// endLastStep marks the end of the most recently started step, if any. Steps run one after another.
+func (r *testReporter) endLastStep(end time.Time) {
+	if len(r.stepReports) > 0 {
+		r.stepReports[len(r.stepReports)-1].end = end
+	}
+}
+
 func (r *testReporter) Done() {
+	r.endLastStep(time.Now())
 	if r.testCase != nil {
 		// Reporting with test granularity.
 		for _, report := range r.stepReports {
@@ -283,6 +297,7 @@ func (r *testReporter) Done() {
 	// Reporting with step granularity.
 	for _, report := range r.stepReports {
 		testCase := NewCase(report.name)
+		testCase.Timestamp, testCase.end = report.start, report.end
 		report.populate(testCase)
 		r.suite.AddTestcase(testCase)
 	}
